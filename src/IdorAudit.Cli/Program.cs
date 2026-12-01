@@ -22,7 +22,7 @@ internal static class Program
         if (!CommandLineOptions.TryParse(args, out CommandLineOptions? options, out string? error))
         {
             Console.Error.WriteLine($"Error: {error}");
-            Console.Error.WriteLine("Usage: IdorAudit.Cli --path <directory> [--format <markdown|json>] [--fail-on-findings]");
+            Console.Error.WriteLine("Usage: idor-audit --path <directory> [--format <markdown|json>] [--fail-on-findings]");
             return 2;
         }
 

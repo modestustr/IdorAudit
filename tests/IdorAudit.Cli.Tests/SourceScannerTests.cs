@@ -46,6 +46,58 @@ public sealed class SourceScannerTests
     }
 
     /// <summary>
+    /// Does not treat ordinary words ending in lower-case "id" as identifier parameters.
+    /// </summary>
+    [Fact]
+    public void Scan_DoesNotReportOrdinaryWordsEndingInLowerCaseId()
+    {
+        using TemporaryDirectory directory = new();
+        const string source = """
+            using Microsoft.AspNetCore.Mvc;
+
+            [ApiController]
+            public sealed class StatusController : ControllerBase
+            {
+                [HttpGet]
+                public IActionResult Get(bool isPaid, bool isValid, int grid, int @void) => Ok();
+            }
+            """;
+        directory.WriteFile("StatusController.cs", source);
+
+        ScanReport report = new SourceScanner().Scan(directory.Path);
+
+        Assert.Empty(report.Findings);
+        Assert.Equal(1, report.TotalEndpointsScanned);
+    }
+
+    /// <summary>
+    /// Detects identifier routes on controllers inheriting from Controller and HTTP POST actions.
+    /// </summary>
+    [Fact]
+    public void Scan_ReportsPostRouteOnControllerBaseClass()
+    {
+        using TemporaryDirectory directory = new();
+        const string source = """
+            using Microsoft.AspNetCore.Mvc;
+
+            public sealed class OrdersController : Controller
+            {
+                [HttpPost("{orderId}/cancel")]
+                public IActionResult Cancel() => Ok();
+            }
+            """;
+        directory.WriteFile("OrdersController.cs", source);
+
+        ScanReport report = new SourceScanner().Scan(directory.Path);
+
+        AuditFinding finding = Assert.Single(report.Findings);
+        Assert.Equal("IDOR001", finding.RuleCode);
+        Assert.Equal("orderId", finding.ParameterName);
+        Assert.Equal("POST", finding.HttpVerb);
+        Assert.Equal(1, report.TotalEndpointsScanned);
+    }
+
+    /// <summary>
     /// Does not report parameters protected or explicitly allowed by an attribute.
     /// </summary>
     /// <param name="attributeName">The protection attribute applied to the action parameter.</param>
@@ -177,6 +229,65 @@ public sealed class SourceScannerTests
     }
 
     /// <summary>
+    /// Reports fully qualified cryptography object creation inside controller actions.
+    /// </summary>
+    [Fact]
+    public void Scan_ReportsFullyQualifiedCryptographyObjectCreation()
+    {
+        using TemporaryDirectory directory = new();
+        const string source = """
+            using Microsoft.AspNetCore.Mvc;
+
+            [ApiController]
+            public sealed class SecureController : ControllerBase
+            {
+                [HttpGet]
+                public IActionResult Get()
+                {
+                    new System.Security.Cryptography.HMACSHA256();
+                    return Ok();
+                }
+            }
+            """;
+        directory.WriteFile("SecureController.cs", source);
+
+        ScanReport report = new SourceScanner().Scan(directory.Path);
+
+        AuditFinding finding = Assert.Single(report.Findings);
+        Assert.Equal("IDOR002", finding.RuleCode);
+        Assert.Equal("Get", finding.ActionName);
+    }
+
+    /// <summary>
+    /// Reports cryptography sub-namespace and static using directives in controllers.
+    /// </summary>
+    /// <param name="usingDirective">The cryptography using directive.</param>
+    [Theory]
+    [InlineData("using System.Security.Cryptography.X509Certificates;")]
+    [InlineData("using static System.Security.Cryptography.RandomNumberGenerator;")]
+    public void Scan_ReportsCryptographySubNamespaceAndStaticUsing(string usingDirective)
+    {
+        using TemporaryDirectory directory = new();
+        string source = $$"""
+            {{usingDirective}}
+            using Microsoft.AspNetCore.Mvc;
+
+            [ApiController]
+            public sealed class SecureController : ControllerBase
+            {
+                [HttpGet]
+                public IActionResult Get() => Ok();
+            }
+            """;
+        directory.WriteFile("SecureController.cs", source);
+
+        ScanReport report = new SourceScanner().Scan(directory.Path);
+
+        AuditFinding finding = Assert.Single(report.Findings);
+        Assert.Equal("IDOR002", finding.RuleCode);
+    }
+
+    /// <summary>
     /// Does not report body DTO parameters or parameterless collection actions as identifier risks.
     /// </summary>
     [Fact]
@@ -206,6 +317,41 @@ public sealed class SourceScannerTests
         ScanReport report = new SourceScanner().Scan(directory.Path);
 
         Assert.Empty(report.Findings);
+        Assert.Equal(2, report.TotalEndpointsScanned);
+    }
+
+    /// <summary>
+    /// Counts all HTTP actions inspected, including protected actions and multiple action methods.
+    /// </summary>
+    [Fact]
+    public void ScanReport_TotalEndpointsScannedCountsEachHttpAction()
+    {
+        using TemporaryDirectory directory = new();
+        const string source = """
+            using Microsoft.AspNetCore.Mvc;
+
+            [ApiController]
+            public sealed class OrdersController : ControllerBase
+            {
+                [HttpGet]
+                public IActionResult Get(int id) => Ok();
+
+                [HttpPost]
+                public IActionResult Create([FromBody] object dto) => Ok();
+
+                [HttpDelete]
+                public IActionResult Delete([ProtectedId("Order")] int orderId) => Ok();
+            }
+            """;
+        directory.WriteFile("OrdersController.cs", source);
+
+        ScanReport report = new SourceScanner().Scan(directory.Path);
+        string markdown = MarkdownReportFormatter.Format(report);
+        using JsonDocument document = JsonDocument.Parse(JsonReportFormatter.Format(report));
+
+        Assert.Equal(3, report.TotalEndpointsScanned);
+        Assert.Contains("Total endpoints scanned: 3", markdown, StringComparison.Ordinal);
+        Assert.Equal(3, document.RootElement.GetProperty("totalEndpointsScanned").GetInt32());
     }
 
     /// <summary>
@@ -250,13 +396,14 @@ public sealed class SourceScannerTests
             "IDOR001",
             10,
             "Unprotected identifier.");
-        ScanReport report = new(new[] { finding });
+        ScanReport report = new(new[] { finding }, 1);
 
         using JsonDocument document = JsonDocument.Parse(JsonReportFormatter.Format(report));
 
         JsonElement root = document.RootElement;
         Assert.Equal(1, root.GetProperty("findingCount").GetInt32());
         Assert.Equal(10, root.GetProperty("riskScore").GetInt32());
+        Assert.Equal(1, root.GetProperty("totalEndpointsScanned").GetInt32());
         Assert.Equal("Controllers/OrdersController.cs", root.GetProperty("findings")[0].GetProperty("filePath").GetString());
         Assert.Contains("IdorGuard.Pro", root.GetProperty("footer").GetString(), StringComparison.Ordinal);
 
@@ -323,6 +470,32 @@ public sealed class SourceScannerTests
         Assert.NotNull(options);
         Assert.Equal(OutputFormat.Markdown, options.Format);
         Assert.True(options.FailOnFindings);
+    }
+
+    /// <summary>
+    /// Prints usage with the installed global tool command when arguments are invalid.
+    /// </summary>
+    [Fact]
+    public void Run_InvalidArgumentsPrintGlobalToolUsage()
+    {
+        TextWriter originalError = Console.Error;
+        using StringWriter capturedError = new();
+        try
+        {
+            Console.SetError(capturedError);
+
+            int exitCode = Program.Run(Array.Empty<string>());
+
+            Assert.Equal(2, exitCode);
+            Assert.Contains(
+                "Usage: idor-audit --path <directory> [--format <markdown|json>] [--fail-on-findings]",
+                capturedError.ToString(),
+                StringComparison.Ordinal);
+        }
+        finally
+        {
+            Console.SetError(originalError);
+        }
     }
 
     private sealed class TemporaryDirectory : IDisposable

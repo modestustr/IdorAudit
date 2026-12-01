@@ -5,7 +5,6 @@
 namespace IdorAudit.Cli;
 
 using System.Collections.Generic;
-using System.Linq;
 
 /// <summary>
 /// Contains the findings produced by a scan and their aggregate risk score.
@@ -16,9 +15,11 @@ internal sealed class ScanReport
     /// Initializes a new instance of the <see cref="ScanReport"/> class.
     /// </summary>
     /// <param name="findings">The findings produced by the scan.</param>
-    internal ScanReport(IReadOnlyList<AuditFinding> findings)
+    /// <param name="totalEndpointsScanned">The number of HTTP controller actions inspected.</param>
+    internal ScanReport(IReadOnlyList<AuditFinding> findings, int totalEndpointsScanned)
     {
         this.Findings = findings;
+        this.TotalEndpointsScanned = totalEndpointsScanned;
     }
 
     /// <summary>
@@ -27,7 +28,24 @@ internal sealed class ScanReport
     internal IReadOnlyList<AuditFinding> Findings { get; }
 
     /// <summary>
+    /// Gets the number of HTTP controller actions inspected.
+    /// </summary>
+    internal int TotalEndpointsScanned { get; }
+
+    /// <summary>
     /// Gets the sum of all finding risk scores.
     /// </summary>
-    internal int RiskScore => this.Findings.Sum(finding => finding.RiskScore);
+    internal int RiskScore
+    {
+        get
+        {
+            int total = 0;
+            foreach (AuditFinding finding in this.Findings)
+            {
+                total += finding.RiskScore;
+            }
+
+            return total;
+        }
+    }
 }

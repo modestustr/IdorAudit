@@ -23,6 +23,7 @@ internal static class MarkdownReportFormatter
         output.AppendLine("# IdorAudit scan report");
         output.AppendLine();
         output.AppendLine($"- Findings: {report.Findings.Count}");
+        output.AppendLine($"- Total endpoints scanned: {report.TotalEndpointsScanned}");
         output.AppendLine($"- Summary risk score: {report.RiskScore}");
         output.AppendLine();
         output.AppendLine("| File | Line | Controller | Action | HTTP verb | Parameter | Rule | Risk | Summary |");

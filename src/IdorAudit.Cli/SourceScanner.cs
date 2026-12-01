@@ -26,6 +26,7 @@ internal sealed class SourceScanner
         "HttpPut",
         "HttpDelete",
         "HttpPatch",
+        "HttpPost",
     };
 
     private static readonly Regex RouteParameterRegex = new(
@@ -45,6 +46,7 @@ internal sealed class SourceScanner
     {
         string fullRootPath = Path.GetFullPath(rootPath);
         List<AuditFinding> findings = new();
+        int totalEndpointsScanned = 0;
         Stack<string> directories = new();
         directories.Push(fullRootPath);
 
@@ -54,7 +56,7 @@ internal sealed class SourceScanner
             foreach (string filePath in Directory.EnumerateFiles(currentDirectory, "*.cs", SearchOption.TopDirectoryOnly)
                          .OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
             {
-                this.AnalyzeFile(fullRootPath, filePath, findings);
+                totalEndpointsScanned += this.AnalyzeFile(fullRootPath, filePath, findings);
             }
 
             foreach (string childDirectory in Directory.EnumerateDirectories(currentDirectory, "*", SearchOption.TopDirectoryOnly)
@@ -67,13 +69,13 @@ internal sealed class SourceScanner
             }
         }
 
-        return new ScanReport(findings);
+        return new ScanReport(findings, totalEndpointsScanned);
     }
 
     private static bool IsController(ClassDeclarationSyntax classDeclaration)
     {
         bool hasControllerBase = classDeclaration.BaseList?.Types.Any(
-            baseType => GetRightmostName(baseType.Type) == "ControllerBase") == true;
+            baseType => GetRightmostName(baseType.Type) is "ControllerBase" or "Controller") == true;
         bool hasApiControllerAttribute = classDeclaration.AttributeLists
             .SelectMany(attributeList => attributeList.Attributes)
             .Any(attribute => GetAttributeName(attribute) == "ApiController");
@@ -112,14 +114,16 @@ internal sealed class SourceScanner
     private static bool IsIdLike(string name)
     {
         return string.Equals(name, "id", StringComparison.OrdinalIgnoreCase)
-            || name.EndsWith("id", StringComparison.OrdinalIgnoreCase);
+            || name.EndsWith("Id", StringComparison.Ordinal)
+            || name.EndsWith("_id", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsCryptoUsing(UsingDirectiveSyntax usingDirective)
     {
         string namespaceName = usingDirective.Name?.ToString().Replace("global::", string.Empty, StringComparison.Ordinal)
             ?? string.Empty;
-        return string.Equals(namespaceName, CryptographyNamespace, StringComparison.Ordinal);
+        return string.Equals(namespaceName, CryptographyNamespace, StringComparison.Ordinal)
+            || namespaceName.StartsWith(CryptographyNamespace + ".", StringComparison.Ordinal);
     }
 
     private static bool IsFullyQualifiedCryptographyCall(InvocationExpressionSyntax invocation)
@@ -127,6 +131,24 @@ internal sealed class SourceScanner
         string invokedExpression = invocation.Expression.ToString()
             .Replace("global::", string.Empty, StringComparison.Ordinal);
         return invokedExpression.StartsWith(CryptographyNamespace + ".", StringComparison.Ordinal);
+    }
+
+    private static bool IsFullyQualifiedCryptographyCreation(ObjectCreationExpressionSyntax objectCreation)
+    {
+        string createdType = objectCreation.Type.ToString()
+            .Replace("global::", string.Empty, StringComparison.Ordinal);
+        return createdType.StartsWith(CryptographyNamespace + ".", StringComparison.Ordinal);
+    }
+
+    private static bool IsDirectCryptographyUse(SyntaxNode node)
+    {
+        if (node is InvocationExpressionSyntax invocation)
+        {
+            return IsFullyQualifiedCryptographyCall(invocation);
+        }
+
+        return node is ObjectCreationExpressionSyntax objectCreation
+            && IsFullyQualifiedCryptographyCreation(objectCreation);
     }
 
     private static string GetHttpVerb(MethodDeclarationSyntax? method)
@@ -197,7 +219,7 @@ internal sealed class SourceScanner
         });
     }
 
-    private void AnalyzeFile(string rootPath, string filePath, ICollection<AuditFinding> findings)
+    private int AnalyzeFile(string rootPath, string filePath, ICollection<AuditFinding> findings)
     {
         string source = File.ReadAllText(filePath);
         SyntaxTree syntaxTree = CSharpSyntaxTree.ParseText(source, path: filePath);
@@ -208,9 +230,10 @@ internal sealed class SourceScanner
 
         if (controllers.Length == 0)
         {
-            return;
+            return 0;
         }
 
+        int totalEndpointsScanned = 0;
         string relativePath = Path.GetRelativePath(rootPath, filePath)
             .Replace(Path.DirectorySeparatorChar, '/');
 
@@ -234,14 +257,13 @@ internal sealed class SourceScanner
 
         foreach (ClassDeclarationSyntax controller in controllers)
         {
-            foreach (InvocationExpressionSyntax invocation in controller.DescendantNodes()
-                         .OfType<InvocationExpressionSyntax>()
-                         .Where(IsFullyQualifiedCryptographyCall))
+            foreach (SyntaxNode cryptoUse in controller.DescendantNodes()
+                         .Where(IsDirectCryptographyUse))
             {
-                MethodDeclarationSyntax? method = invocation.FirstAncestorOrSelf<MethodDeclarationSyntax>();
+                MethodDeclarationSyntax? method = cryptoUse.FirstAncestorOrSelf<MethodDeclarationSyntax>();
                 findings.Add(new AuditFinding(
                     relativePath,
-                    GetLineNumber(invocation),
+                    GetLineNumber(cryptoUse),
                     controller.Identifier.ValueText,
                     method?.Identifier.ValueText ?? "-",
                     GetHttpVerb(method),
@@ -251,15 +273,18 @@ internal sealed class SourceScanner
                     "Controller code invokes System.Security.Cryptography directly."));
             }
 
-            this.AnalyzeController(relativePath, controller, findings);
+            totalEndpointsScanned += this.AnalyzeController(relativePath, controller, findings);
         }
+
+        return totalEndpointsScanned;
     }
 
-    private void AnalyzeController(
+    private int AnalyzeController(
         string relativePath,
         ClassDeclarationSyntax controller,
         ICollection<AuditFinding> findings)
     {
+        int totalEndpointsScanned = 0;
         IEnumerable<AttributeSyntax> controllerAttributes = controller.AttributeLists
             .SelectMany(attributeList => attributeList.Attributes);
 
@@ -274,9 +299,15 @@ internal sealed class SourceScanner
 
             if (verbAttributes.Length == 0 || HasProtectionAttribute(methodAttributes))
             {
+                if (verbAttributes.Length > 0)
+                {
+                    totalEndpointsScanned++;
+                }
+
                 continue;
             }
 
+            totalEndpointsScanned++;
             ParameterSyntax[] parameters = method.ParameterList.Parameters.ToArray();
             HashSet<string> matchingParameterNames = new(
                 parameters.Select(parameter => parameter.Identifier.ValueText),
@@ -323,5 +354,7 @@ internal sealed class SourceScanner
                 }
             }
         }
+
+        return totalEndpointsScanned;
     }
 }

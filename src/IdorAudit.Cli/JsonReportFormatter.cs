@@ -26,6 +26,7 @@ internal static class JsonReportFormatter
     {
         JsonReport jsonReport = new(
             report.Findings.Count,
+            report.TotalEndpointsScanned,
             report.RiskScore,
             report.Findings.Select(finding => new JsonFinding(
                 finding.FilePath,
@@ -43,6 +44,7 @@ internal static class JsonReportFormatter
 
     private sealed record JsonReport(
         int FindingCount,
+        int TotalEndpointsScanned,
         int RiskScore,
         JsonFinding[] Findings,
         string Footer);
