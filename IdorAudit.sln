@@ -1,0 +1,24 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IdorAudit.Cli", "src\IdorAudit.Cli\IdorAudit.Cli.csproj", "{F4CF2F9A-1954-4AE7-9450-A280AEF03487}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IdorAudit.Cli.Tests", "tests\IdorAudit.Cli.Tests\IdorAudit.Cli.Tests.csproj", "{03FA8FE9-CF16-47FD-AD7C-6A5444A5DF58}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{F4CF2F9A-1954-4AE7-9450-A280AEF03487}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F4CF2F9A-1954-4AE7-9450-A280AEF03487}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F4CF2F9A-1954-4AE7-9450-A280AEF03487}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F4CF2F9A-1954-4AE7-9450-A280AEF03487}.Release|Any CPU.Build.0 = Release|Any CPU
+		{03FA8FE9-CF16-47FD-AD7C-6A5444A5DF58}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{03FA8FE9-CF16-47FD-AD7C-6A5444A5DF58}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{03FA8FE9-CF16-47FD-AD7C-6A5444A5DF58}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{03FA8FE9-CF16-47FD-AD7C-6A5444A5DF58}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+EndGlobal
