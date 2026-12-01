@@ -75,18 +75,22 @@ public sealed class SourceScannerTests
     /// <summary>
     /// Reports identifier route placeholders even when the action has no matching parameter.
     /// </summary>
-    [Fact]
-    public void Scan_ReportsIdentifierInRouteTemplate()
+    /// <param name="routeTemplate">The HTTP route template containing an identifier constraint.</param>
+    /// <param name="parameterName">The expected identifier token.</param>
+    [Theory]
+    [InlineData("{id:int}", "id")]
+    [InlineData("{invoiceId:guid}", "invoiceId")]
+    public void Scan_ReportsIdentifierInRouteTemplate(string routeTemplate, string parameterName)
     {
         using TemporaryDirectory directory = new();
-        const string source = """
+        string source = $$"""
             using Microsoft.AspNetCore.Mvc;
 
             [ApiController]
             [Route("api/products")]
             public sealed class ProductsController : ControllerBase
             {
-                [HttpPatch("{productId:guid}")]
+                [HttpPatch("{{routeTemplate}}")]
                 public IActionResult Update() => NoContent();
             }
             """;
@@ -95,7 +99,7 @@ public sealed class SourceScannerTests
         ScanReport report = new SourceScanner().Scan(directory.Path);
 
         AuditFinding finding = Assert.Single(report.Findings);
-        Assert.Equal("productId", finding.ParameterName);
+        Assert.Equal(parameterName, finding.ParameterName);
         Assert.Equal("PATCH", finding.HttpVerb);
         Assert.Equal("IDOR001", finding.RuleCode);
     }
@@ -138,6 +142,70 @@ public sealed class SourceScannerTests
         Assert.Equal("SecureController", finding.ControllerName);
         Assert.Equal("-", finding.ActionName);
         Assert.Equal("SecureController.cs", finding.FilePath);
+    }
+
+    /// <summary>
+    /// Reports fully qualified cryptography calls in controller actions without a using directive.
+    /// </summary>
+    [Fact]
+    public void Scan_ReportsFullyQualifiedCryptographyCall()
+    {
+        using TemporaryDirectory directory = new();
+        const string source = """
+            using Microsoft.AspNetCore.Mvc;
+
+            [ApiController]
+            public sealed class SecureController : ControllerBase
+            {
+                [HttpGet]
+                public IActionResult Get()
+                {
+                    System.Security.Cryptography.Aes.Create();
+                    return Ok();
+                }
+            }
+            """;
+        directory.WriteFile("SecureController.cs", source);
+
+        ScanReport report = new SourceScanner().Scan(directory.Path);
+
+        AuditFinding finding = Assert.Single(report.Findings);
+        Assert.Equal("IDOR002", finding.RuleCode);
+        Assert.Equal("SecureController", finding.ControllerName);
+        Assert.Equal("Get", finding.ActionName);
+        Assert.Equal("GET", finding.HttpVerb);
+    }
+
+    /// <summary>
+    /// Does not report body DTO parameters or parameterless collection actions as identifier risks.
+    /// </summary>
+    [Fact]
+    public void Scan_DoesNotReportBodyDtoOrParameterlessCollectionAction()
+    {
+        using TemporaryDirectory directory = new();
+        const string source = """
+            using Microsoft.AspNetCore.Mvc;
+
+            public sealed class CreateInvoiceRequest
+            {
+                public string Description { get; set; } = string.Empty;
+            }
+
+            [ApiController]
+            public sealed class InvoicesController : ControllerBase
+            {
+                [HttpPost]
+                public IActionResult Create([FromBody] CreateInvoiceRequest dto) => Ok();
+
+                [HttpGet]
+                public IActionResult GetAll() => Ok();
+            }
+            """;
+        directory.WriteFile("InvoicesController.cs", source);
+
+        ScanReport report = new SourceScanner().Scan(directory.Path);
+
+        Assert.Empty(report.Findings);
     }
 
     /// <summary>
@@ -190,11 +258,11 @@ public sealed class SourceScannerTests
         Assert.Equal(1, root.GetProperty("findingCount").GetInt32());
         Assert.Equal(10, root.GetProperty("riskScore").GetInt32());
         Assert.Equal("Controllers/OrdersController.cs", root.GetProperty("findings")[0].GetProperty("filePath").GetString());
-        Assert.Contains("IdorGuard Pro", root.GetProperty("footer").GetString(), StringComparison.Ordinal);
+        Assert.Contains("IdorGuard.Pro", root.GetProperty("footer").GetString(), StringComparison.Ordinal);
 
         string markdown = MarkdownReportFormatter.Format(report);
         Assert.Contains("Summary risk score: 10", markdown, StringComparison.Ordinal);
-        Assert.Contains("IdorGuard Pro", markdown, StringComparison.Ordinal);
+        Assert.EndsWith("IdorGuard.Pro package.", markdown, StringComparison.Ordinal);
     }
 
     /// <summary>

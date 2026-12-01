@@ -43,7 +43,7 @@ internal static class MarkdownReportFormatter
         }
 
         output.AppendLine();
-        output.Append("For automated runtime and compile-time protection, see IdorGuard Pro.");
+        output.Append("For automated runtime and compile-time protection, see the IdorGuard.Pro package.");
         return output.ToString();
     }
 

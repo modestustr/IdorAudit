@@ -18,6 +18,8 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 /// </summary>
 internal sealed class SourceScanner
 {
+    private const string CryptographyNamespace = "System.Security.Cryptography";
+
     private static readonly string[] HttpVerbAttributeNames =
     {
         "HttpGet",
@@ -117,7 +119,25 @@ internal sealed class SourceScanner
     {
         string namespaceName = usingDirective.Name?.ToString().Replace("global::", string.Empty, StringComparison.Ordinal)
             ?? string.Empty;
-        return string.Equals(namespaceName, "System.Security.Cryptography", StringComparison.Ordinal);
+        return string.Equals(namespaceName, CryptographyNamespace, StringComparison.Ordinal);
+    }
+
+    private static bool IsFullyQualifiedCryptographyCall(InvocationExpressionSyntax invocation)
+    {
+        string invokedExpression = invocation.Expression.ToString()
+            .Replace("global::", string.Empty, StringComparison.Ordinal);
+        return invokedExpression.StartsWith(CryptographyNamespace + ".", StringComparison.Ordinal);
+    }
+
+    private static string GetHttpVerb(MethodDeclarationSyntax? method)
+    {
+        AttributeSyntax? verbAttribute = method?.AttributeLists
+            .SelectMany(attributeList => attributeList.Attributes)
+            .FirstOrDefault(attribute => HttpVerbAttributeNames.Contains(GetAttributeName(attribute), StringComparer.Ordinal));
+
+        return verbAttribute is null
+            ? "-"
+            : GetAttributeName(verbAttribute)["Http".Length..].ToUpperInvariant();
     }
 
     private static int GetLineNumber(SyntaxNode node)
@@ -214,6 +234,23 @@ internal sealed class SourceScanner
 
         foreach (ClassDeclarationSyntax controller in controllers)
         {
+            foreach (InvocationExpressionSyntax invocation in controller.DescendantNodes()
+                         .OfType<InvocationExpressionSyntax>()
+                         .Where(IsFullyQualifiedCryptographyCall))
+            {
+                MethodDeclarationSyntax? method = invocation.FirstAncestorOrSelf<MethodDeclarationSyntax>();
+                findings.Add(new AuditFinding(
+                    relativePath,
+                    GetLineNumber(invocation),
+                    controller.Identifier.ValueText,
+                    method?.Identifier.ValueText ?? "-",
+                    GetHttpVerb(method),
+                    "-",
+                    "IDOR002",
+                    10,
+                    "Controller code invokes System.Security.Cryptography directly."));
+            }
+
             this.AnalyzeController(relativePath, controller, findings);
         }
     }

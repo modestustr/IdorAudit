@@ -37,7 +37,7 @@ internal static class JsonReportFormatter
                 finding.RuleCode,
                 finding.RiskScore,
                 finding.Summary)).ToArray(),
-            "For automated runtime and compile-time protection, see IdorGuard Pro.");
+            "For automated runtime and compile-time protection, see the IdorGuard.Pro package.");
         return JsonSerializer.Serialize(jsonReport, SerializerOptions);
     }
 

@@ -16,6 +16,8 @@ dotnet test IdorAudit.sln -c Release
 ## Usage
 
 ```powershell
+dotnet tool install --global IdorAudit.Cli
+idor-audit --path <directory>
 dotnet run --project src/IdorAudit.Cli -- --path <directory>
 dotnet run --project src/IdorAudit.Cli -- --path <directory> --format json
 dotnet run --project src/IdorAudit.Cli -- --path <directory> --fail-on-findings
